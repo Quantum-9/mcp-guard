@@ -1,0 +1,20 @@
+# Example policy for the demo. Every key is optional; see src/mcp_guard/policy.py.
+
+[defaults]
+action = "allow"            # tools not listed below are allowed...
+on_injection = "block"      # ...but injected output never reaches the model
+injection_threshold = 1.0
+scan_tool_descriptions = true
+pin_tools = true
+
+# File reads stay inside the workspace and never touch secrets.
+[tools.read_file.args.path]
+allow_glob = ["workspace/*", "workspace/**"]
+deny_regex = ['(^|/)\.env$', 'id_rsa', '\.pem$']
+
+[tools.delete_file]
+action = "deny"
+reason = "destructive; ask the user to do it"
+
+[tools.fetch]
+rate_limit_per_minute = 20
