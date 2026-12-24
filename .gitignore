@@ -7,3 +7,4 @@ dist/
 demo-trace.jsonl
 *.trace.jsonl
 pins.json
+.external-data/
