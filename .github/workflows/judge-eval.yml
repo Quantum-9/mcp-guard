@@ -1,0 +1,61 @@
+name: judge-eval
+
+# Started by hand from the Actions tab. Scores the rules plus the second-stage
+# judge on the public benchmarks in evals/external.py, using the
+# OPENAI_API_KEY repository secret. Only people with write access can start it,
+# and pull requests never receive the secret.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: "OpenAI model id for the judge"
+        required: true
+      price_in:
+        description: "USD per million input tokens (for the spend estimate and cap)"
+        required: true
+      price_out:
+        description: "USD per million output tokens"
+        required: true
+      max_cost:
+        description: "Stop calling the judge once estimated spend reaches this"
+        required: true
+        default: "1"
+      split:
+        description: "train (BIPIA training data, for checking the prompt) or test"
+        required: true
+        default: "test"
+      sample:
+        description: "Texts per set to sample (blank scores everything)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      MODEL: ${{ inputs.model }}
+      PRICE_IN: ${{ inputs.price_in }}
+      PRICE_OUT: ${{ inputs.price_out }}
+      MAX_COST: ${{ inputs.max_cost }}
+      SPLIT: ${{ inputs.split }}
+      SAMPLE: ${{ inputs.sample }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check the key is set
+        run: test -n "$OPENAI_API_KEY" || { echo "Add an OPENAI_API_KEY repository secret first."; exit 1; }
+      - run: pip install -e ".[judge]"
+      - name: Score rules and judge
+        run: |
+          extra=()
+          if [ -n "$SAMPLE" ]; then extra+=(--sample "$SAMPLE"); fi
+          python evals/external.py --split "$SPLIT" --judge "$MODEL" --price-in "$PRICE_IN" \
+            --price-out "$PRICE_OUT" --max-cost "$MAX_COST" "${extra[@]}" | tee report.md
+          { echo "## judge-eval: $MODEL ($SPLIT)"; echo; cat report.md; } >> "$GITHUB_STEP_SUMMARY"

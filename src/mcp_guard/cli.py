@@ -20,7 +20,13 @@ def cmd_run(args: argparse.Namespace) -> int:
         print("mcp-guard run: give the server command after --", file=sys.stderr)
         return 2
     policy = Policy.load(args.policy)
-    guard = Guard(policy, pins=load_pins(args.pins))
+    judge = None
+    if policy.judge_model:
+        from .judge import OpenAIJudge
+
+        judge = OpenAIJudge(policy.judge_model, price_in=policy.judge_price_in or None,
+                            price_out=policy.judge_price_out or None, max_cost_usd=policy.judge_max_cost_usd)
+    guard = Guard(policy, pins=load_pins(args.pins), judge=judge)
     trace = Trace(args.trace)
     try:
         return run(args.command, guard, trace)

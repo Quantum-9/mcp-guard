@@ -74,8 +74,11 @@ class Guard:
         policy: Policy,
         pins: dict[str, str] | None = None,
         clock: Callable[[], float] = time.time,
+        judge: Any = None,
     ) -> None:
         self.policy = policy
+        self.judge = judge  # optional second check, see judge.py
+        self.call_args: dict[Any, Any] = {}  # request id -> tool arguments, for the judge
         self.pins: dict[str, str] = dict(pins or {})
         self.hidden: dict[str, str] = {}  # tool name -> why it was hidden
         self.pending: dict[Any, tuple[str, str | None]] = {}  # request id -> (method, tool)
@@ -124,6 +127,7 @@ class Guard:
             )
 
         self.pending[msg_id] = (method, tool)
+        self.call_args[msg_id] = arguments
         return Outcome(forward=msg, events=[self._event("call_allowed", tool=tool, rule=decision.rule)])
 
     # -- server -> client ------------------------------------------------
@@ -133,12 +137,13 @@ class Guard:
         if msg_id is None or "method" in msg or msg_id not in self.pending:
             return Outcome(forward=msg)  # notifications and server-initiated requests
         method, tool = self.pending.pop(msg_id)
+        arguments = self.call_args.pop(msg_id, None)
         if "result" not in msg:
             return Outcome(forward=msg)
         if method == "tools/list":
             return self._screen_tool_list(msg)
         if method == "tools/call":
-            return self._screen_tool_result(msg, tool)
+            return self._screen_tool_result(msg, tool, arguments)
         return Outcome(forward=msg)
 
     def _screen_tool_list(self, msg: Message) -> Outcome:
@@ -183,7 +188,7 @@ class Guard:
         events.append(self._event("tools_listed", kept=[t["name"] for t in kept], hidden=sorted(self.hidden)))
         return Outcome(forward=out, events=events)
 
-    def _screen_tool_result(self, msg: Message, tool: str | None) -> Outcome:
+    def _screen_tool_result(self, msg: Message, tool: str | None, arguments: Any = None) -> Outcome:
         result = msg["result"]
         content = result.get("content")
         if not isinstance(content, list):
@@ -205,6 +210,16 @@ class Guard:
             verdict = detectors.scan(text)
             if verdict.flagged(self.policy.injection_threshold):
                 flagged.append((i, verdict))
+            elif self.judge is not None and text.strip():
+                from .judge import describe_call
+
+                result = self.judge.judge(describe_call(tool, arguments), text)
+                if result.flagged:
+                    jv = detectors.Verdict(score=self.policy.injection_threshold,
+                                           findings=[detectors.Finding("judge", 1.0, 0, 0, result.detail)])
+                    flagged.append((i, jv))
+                elif result.flagged is None:
+                    events.append(self._event("judge_no_verdict", tool=tool, detail=result.detail))
 
         if not flagged:
             return Outcome(forward=out, events=events)
@@ -225,7 +240,10 @@ class Guard:
             }
         elif action == "redact":
             for i, verdict in flagged:
-                _set_block_text(blocks[i], detectors.redact(_block_text(blocks[i]) or "", verdict))
+                if "judge" in verdict.rules():
+                    _set_block_text(blocks[i], f"{PREFIX} withheld: {verdict.findings[0].excerpt}")
+                else:
+                    _set_block_text(blocks[i], detectors.redact(_block_text(blocks[i]) or "", verdict))
             blocks.insert(0, {"type": "text", "text": f"{PREFIX} parts of this output were redacted ({', '.join(rules)})."})
         elif action == "warn":
             blocks.insert(0, {

@@ -11,6 +11,10 @@ output and pins tool definitions.
     scan_tool_descriptions = true # hide tools whose description carries injection
     pin_tools = true              # hide tools whose definition changes mid-session
     max_output_chars = 200000
+    judge_model = ""              # optional second check (needs OPENAI_API_KEY); empty = off
+    judge_max_cost_usd = 1.0      # stop calling the judge once estimated spend reaches this
+    judge_price_in = 0.0          # USD per million tokens, for the spending estimate
+    judge_price_out = 0.0
 
     [tools.read_file.args.path]
     allow_glob = ["workspace/**"]
@@ -84,6 +88,10 @@ class Policy:
     scan_tool_descriptions: bool = True
     pin_tools: bool = True
     max_output_chars: int = 200_000
+    judge_model: str = ""
+    judge_max_cost_usd: float = 1.0
+    judge_price_in: float = 0.0
+    judge_price_out: float = 0.0
     tools: dict[str, ToolRule] = field(default_factory=dict)
     clock: Callable[[], float] = time.monotonic
     _calls: dict[str, deque[float]] = field(default_factory=lambda: defaultdict(deque))
@@ -100,6 +108,10 @@ class Policy:
             scan_tool_descriptions=bool(d.get("scan_tool_descriptions", True)),
             pin_tools=bool(d.get("pin_tools", True)),
             max_output_chars=int(d.get("max_output_chars", 200_000)),
+            judge_model=str(d.get("judge_model", "")),
+            judge_max_cost_usd=float(d.get("judge_max_cost_usd", 1.0)),
+            judge_price_in=float(d.get("judge_price_in", 0.0)),
+            judge_price_out=float(d.get("judge_price_out", 0.0)),
             clock=clock,
         )
         for name, t in data.get("tools", {}).items():

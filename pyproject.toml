@@ -13,6 +13,7 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
+judge = ["openai>=2"]
 
 [project.scripts]
 mcp-guard = "mcp_guard.cli:main"
