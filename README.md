@@ -18,7 +18,7 @@ mcp-guard handles four things:
 
 | Threat | What mcp-guard does |
 |---|---|
-| Prompt injection in tool output | Screens every result. Blocks, redacts, warns or logs, per tool. |
+| Prompt injection in tool output | Screens every result with explainable rules, and optionally a model that checks the output against the tool call. Blocks, redacts, warns or logs, per tool. |
 | Poisoned tool descriptions | Screens descriptions (including schema field descriptions) and hides tools that carry instructions for the model. |
 | Rug pulls | Fingerprints each tool definition (SHA-256) the first time it's seen and hides it if the definition later changes. Pins can persist across sessions. |
 | Over-broad tool use | Allow and deny lists, argument rules (path globs with traversal normalised, deny regexes), per-tool rate limits, output size caps. |
@@ -28,14 +28,14 @@ Denied calls never reach the server. The agent gets a normal tool result with
 message and decision can be written to a JSONL trace, and `mcp-guard replay`
 re-runs a recorded session against a different policy.
 
-No dependencies outside the Python standard library.
+The proxy and rules use only the Python standard library. The optional judge needs the `openai` package (`pip install "mcp-guard[judge]"`).
 
 ## Quick start
 
 ```bash
 pip install -e ".[dev]"
 python examples/demo.py      # the same session with and without mcp-guard
-pytest                       # 48 tests, including end-to-end over real pipes
+pytest                       # 58 tests, including end-to-end over real pipes
 ```
 
 The demo runs a hostile example server (`examples/evil_server.py`) that tries
@@ -174,7 +174,7 @@ What this shows, honestly:
 
 - The rules alone catch only attacks that announce themselves. Adding the
   judge lifts recall on plainly worded attacks from 0% to 71-75% on
-  InjecAgent and 85-100% on BIPIA, with one false alarm in 1,254 clean texts.
+  InjecAgent and 84.5-99.5% on BIPIA, with one false alarm in 1,254 clean texts.
 - A quarter or more of InjecAgent's plain attacks still get through, with
   either model. The larger model is not better there, so the remaining misses
   look like a limit of judging one tool output against the call alone, rather
@@ -187,9 +187,11 @@ What this shows, honestly:
 Reproduce with `python evals/external.py` (rules only, no key) or
 `python evals/external.py --judge MODEL --price-in ... --price-out ...`.
 
-Overhead, from `python evals/bench.py --calls 1000` on one machine: the proxy
-adds about 0.1 ms per call at the median (0.2 ms when output is flagged and
-rewritten), with p95 under 0.5 ms.
+Overhead of the rules, from `python evals/bench.py --calls 1000`, measured
+three times on a shared cloud Linux machine: the proxy adds 0.2 to 0.4 ms per
+call at the median (0.2 to 0.6 ms when output is flagged and rewritten), and
+the whole guarded round trip stays under 1 ms at p95. Numbers move with the machine; rerun the script on yours. The
+judge, when on, adds a model call per screened output on top of this.
 
 ## Layout
 
