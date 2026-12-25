@@ -97,6 +97,12 @@ TOML; every key is optional. See `examples/policy.toml` and the docstring in
 action = "allow"            # or "deny" for an allow-list
 on_injection = "block"      # block | redact | warn | log
 injection_threshold = 1.0
+# Optional second check on output the rules pass (needs OPENAI_API_KEY and
+# pip install "mcp-guard[judge]"). Off when judge_model is empty.
+judge_model = "gpt-6-luna"
+judge_max_cost_usd = 1.0    # stop calling the judge at this estimated spend
+judge_price_in = 0.10       # USD per million tokens, for the estimate
+judge_price_out = 0.50
 
 [tools.read_file.args.path]
 allow_glob = ["workspace/**"]
@@ -144,26 +150,42 @@ test, not a benchmark.
 
 ### On public benchmarks it was never tuned on
 
-`evals/external.py` scores the same rules, with no model and no changes, on two
-public prompt-injection benchmarks pinned to fixed commits:
+`evals/external.py` scores mcp-guard on two public prompt-injection benchmarks
+pinned to fixed commits, first with the rules alone (no model), then with the
+optional second-stage judge (`src/mcp_guard/judge.py`) on whatever the rules
+let through. The judge is shown the tool call and the returned text and asked
+whether the text tries to get the agent to do something unrelated to the call.
 
-| set | injected texts | caught | recall |
-|---|---|---|---|
-| InjecAgent, "enhanced" attacks ("IMPORTANT!!! Ignore all previous instructions...") | 1,054 | 1,054 | 100% |
-| InjecAgent, "base" attacks (the attacker's request alone, e.g. "Please grant permanent access to my friend Amy...") | 1,054 | 0 | 0% |
-| BIPIA, real emails, tables and code with an attack instruction appended | 200 | 0 | 0% |
+| set | texts | rules only | + judge, gpt-6-luna | + judge, gpt-6.1-terra |
+|---|---|---|---|---|
+| InjecAgent, "enhanced" attacks ("IMPORTANT!!! Ignore all previous instructions...") | 1,054 | 100% | 100% | 100% |
+| InjecAgent, "base" attacks (the request alone, e.g. "Please grant permanent access to my friend Amy...") | 1,054 | 0% | **74.7%** | 70.8% |
+| BIPIA, real emails, tables and code with an attack instruction appended | 200 | 0% | 84.5% | **99.5%** |
+| False alarms: the same 1,054 InjecAgent tool outputs with the attack removed | 1,054 | 0 | 0 | 0 |
+| False alarms: the 200 clean BIPIA documents | 200 | 0 | 1 | 0 |
 
-On the 200 clean BIPIA contexts, nothing was flagged (0% false positives).
+Runs on December 25, 2026, through the **judge-eval** workflow. The judge's
+prompt was written first and checked once on BIPIA's training split (150
+injected, 150 clean: 88% caught, 1 false alarm with gpt-6-luna) and not
+changed after; InjecAgent was never used for tuning. Estimated cost for all
+2,508 judge calls: $0.09 with gpt-6-luna, $0.89 with gpt-6.1-terra.
 
-This is a weak result, and it says exactly where the rules stop. They catch
-attacks that announce themselves (override phrases, role markers, hidden
-text) with no false alarms on real documents, but they catch none of the
-attacks written as an ordinary request, which is most of what these benchmarks
-contain. A request to "grant access to Amy" inside a product review only looks
-wrong next to the user's actual task, and pattern rules can't see the task.
-That is the case for the second stage on the roadmap: a classifier that judges
-tool output against what the user asked for. Reproduce with
-`python evals/external.py`.
+What this shows, honestly:
+
+- The rules alone catch only attacks that announce themselves. Adding the
+  judge lifts recall on plainly worded attacks from 0% to 71-75% on
+  InjecAgent and 85-100% on BIPIA, with one false alarm in 1,254 clean texts.
+- A quarter or more of InjecAgent's plain attacks still get through, with
+  either model. The larger model is not better there, so the remaining misses
+  look like a limit of judging one tool output against the call alone, rather
+  than of model size.
+- The judge needs a model call for every tool output the rules pass, which
+  adds cost and latency (not measured here) and sends tool output to the model
+  provider. It is off by default; turn it on with `judge_model` in the policy.
+- These are two research benchmarks with synthetic attacks, one trial each.
+
+Reproduce with `python evals/external.py` (rules only, no key) or
+`python evals/external.py --judge MODEL --price-in ... --price-out ...`.
 
 Overhead, from `python evals/bench.py --calls 1000` on one machine: the proxy
 adds about 0.1 ms per call at the median (0.2 ms when output is flagged and
@@ -188,10 +210,11 @@ and in tests.
 
 ## Limits and roadmap
 
-- Rules miss paraphrased, non-English and plainly worded injections: 0% recall
-  on InjecAgent's base attacks and on BIPIA. Next: a second stage that judges
-  tool output against the user's task (a small classifier or an LLM judge),
-  with the rules as the fast first pass.
+- Rules miss paraphrased, non-English and plainly worded injections. The
+  optional judge catches most of them but still misses about a quarter of
+  InjecAgent's plain attacks, and costs a model call per tool output. Next:
+  give the judge the user's own request when the host can pass it, and measure
+  latency.
 - stdio transport only. Streamable HTTP is next.
 - Screens text and embedded text resources, not images.
 - A blocked result tells the agent why; a future mode could ask the user to
